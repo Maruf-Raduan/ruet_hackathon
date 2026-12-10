@@ -2,6 +2,7 @@
 import asyncio
 import json
 import logging
+import time
 
 from .evaluator import combine, evaluate, facts_read
 from .validation import MONEY_IN, MONEY_OUT
@@ -67,14 +68,14 @@ class Session:
                     return status, body
                 return 409, {"error": "PAYLOAD_MISMATCH"}
             if seq in self.pending:
-                c, fut, _ = self.pending[seq]
+                c, fut, _, _ = self.pending[seq]
                 if c != canon:
                     return 409, {"error": "PAYLOAD_MISMATCH"}
             elif seq < self.next_seq:
                 return 409, {"error": "STALE_SEQ"}
             else:
                 fut = asyncio.get_running_loop().create_future()
-                self.pending[seq] = (canon, fut, ev)
+                self.pending[seq] = (canon, fut, ev, time.monotonic())
                 c, fut = canon, fut
             await self._drain()
         status, body = await asyncio.shield(fut)
@@ -83,12 +84,12 @@ class Session:
     async def _drain(self):
         while self.next_seq in self.pending:
             seq = self.next_seq
-            canon, fut, ev = self.pending.pop(seq)
+            canon, fut, ev, arrived = self.pending.pop(seq)
             try:
-                status, body = await self._process(ev)
+                status, body = await self._process(ev, arrived)
             except Exception:  # never crash the night
                 log.exception("process failed seq=%s", seq)
-                status, body = 200, dict(ACK)
+                status, body = 200, self._fallback(ev)
             self.responses[seq] = (canon, status, body)
             self.next_seq += 1
             if not fut.done():
@@ -117,13 +118,13 @@ class Session:
                 await self._drain()
 
     # ---------- processing ----------
-    async def _process(self, ev):
+    async def _process(self, ev, arrived):
         t = ev["type"]
         try:
             if t == "SESSION_START":
-                return await self._compile(ev["config"]["rules"], start=True)
+                return await self._compile(ev["config"]["rules"], start=True, arrived=arrived)
             if t == "RULES_UPDATE":
-                return await self._compile(ev["rules"], start=False)
+                return await self._compile(ev["rules"], start=False, arrived=arrived)
             if t in MONEY_IN or t in MONEY_OUT:
                 return 200, self._money(ev)
             if t == "ANALYST_VERDICT":
@@ -133,9 +134,11 @@ class Session:
             self.history.append(ev)
             self.events[ev["seq"]] = ev
 
-    async def _compile(self, ruleset, start):
+    async def _compile(self, ruleset, start, arrived):
+        # whole request must answer < 8 s, counted from its arrival (incl. gap waits)
+        budget = min(7.0, 7.2 - (time.monotonic() - arrived))
         try:
-            compiled = await asyncio.wait_for(compile_ruleset(ruleset), timeout=7.0)
+            compiled = await asyncio.wait_for(compile_ruleset(ruleset), timeout=max(0.3, budget))
         except Exception as e:
             log.warning("compilation failed: %r", e)
             if start:
@@ -248,6 +251,13 @@ class Session:
             body["facts"] = facts
         body["explanation"] = expl
         return body
+
+    def _fallback(self, ev):
+        t = ev.get("type")
+        acc = ev.get("account_id")
+        if (t in MONEY_IN or t in MONEY_OUT) and acc in self.accounts:
+            return self._resp("DECLINE", ["NONE"], [], [], acc, None, "Internal error; declined.")
+        return dict(ACK)
 
     def _verdict(self, ev):
         ref = ev["ref_seq"]

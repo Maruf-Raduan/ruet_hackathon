@@ -8,10 +8,10 @@ Deadline: 10 Dec 2026, 10:00 PM BST.
 - [x] Ordering buffer, duplicates, gap timeout, STALE_SEQ — engine.Session.submit/_drain/_gap_timer
 - [x] Ledger + pipeline steps 1-7, verdicts, freeze, hold capacity
 - [x] Facts & features — app/features.py, 29 unit tests green
-- [~] Rule translator (Gemini over REST, app/compiler.py) — offline tests green, NOT yet tested live (needs GEMINI_API_KEY). Night 0 texts served from app/rule_cache.json.
+- [x] Rule translator: Gemini 3.5 flash (minimal thinking) + 3.5-flash-lite hedge at 2.5s, compile budget counted from request arrival (<7.2s). Live: 23/25 paraphrases exact (2 harmless), 1-3.5s per 4-rule ruleset.
 - [x] Night 0 replay passes locally (all 7 deliveries)
 - [ ] Deployed. Public URL: ?
-- [ ] GitHub repo: ?
+- [x] GitHub repo: https://github.com/Maruf-Raduan/ruet_hackathon (private; must be public or shared before 10:00 PM)
 - [ ] Submission form filled
 
 ## Decisions
@@ -24,3 +24,4 @@ Deadline: 10 Dec 2026, 10:00 PM BST.
 
 ## Log
 - 18:50 core service + features + compiler written; Night 0 passes locally; first commit.
+- 19:40 spec-checker review: no deviations; fixed compile timeout (now from request arrival) and money-event error fallback. Synthetic 289/289 + Night 0 7/7 locally with live Gemini. Pushed. Waiting on Render deploy (user).
