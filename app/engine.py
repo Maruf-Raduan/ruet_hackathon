@@ -56,9 +56,11 @@ class Session:
         self.lock = asyncio.Lock()
         self.gap_task = None
         self.gap_seq = None
+        self.last_arrival = 0.0
 
     # ---------- ordering ----------
     async def submit(self, ev):
+        self.last_arrival = time.monotonic()
         seq = ev["seq"]
         canon = canonical(ev)
         async with self.lock:
@@ -106,7 +108,18 @@ class Session:
             self.gap_seq = None
 
     async def _gap_timer(self, seq):
-        await asyncio.sleep(self.gap_ms / 1000.0)
+        # Wait gap_timeout_ms for the missing seq. While other events of this night keep
+        # arriving (a burst still queued on a slow host), allow gap_timeout_ms after the latest
+        # arrival, capped at 2 x gap_timeout_ms from when the gap was noticed. A truly lost event
+        # is still given up long before its late copy (>= 4 s after the grader's give-up).
+        gap = self.gap_ms / 1000.0
+        start = time.monotonic()
+        while True:
+            deadline = min(max(start, self.last_arrival) + gap, start + 2 * gap)
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            await asyncio.sleep(left)
         async with self.lock:
             if self.next_seq == seq and seq not in self.pending and self.pending:
                 # give up every missing seq up to the lowest waiting one

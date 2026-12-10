@@ -16,7 +16,8 @@ from fastapi.responses import JSONResponse
 from .engine import SESSIONS, Session
 from .validation import Invalid, validate_accounts, validate_envelope
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(level=logging.WARNING)
+logging.getLogger("nightwatch").setLevel(logging.INFO)
 app = FastAPI()
 
 
