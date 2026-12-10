@@ -14,11 +14,13 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .engine import SESSIONS, Session
+from .openapi_schema import DECIDE_OPENAPI_EXTRA, DECIDE_RESPONSES
 from .validation import Invalid, validate_accounts, validate_envelope
 
 logging.basicConfig(level=logging.WARNING)
 logging.getLogger("nightwatch").setLevel(logging.INFO)
-app = FastAPI()
+app = FastAPI(title="Night Watch", version="1.0.0",
+              description="Real-time fraud rule engine (RUET CSE Fest 2K27, Mission 01).")
 
 
 @app.get("/health")
@@ -30,7 +32,8 @@ def err(status, code):
     return JSONResponse(status_code=status, content={"error": code})
 
 
-@app.post("/decide")
+@app.post("/decide", summary="Decide one event", openapi_extra=DECIDE_OPENAPI_EXTRA,
+          responses=DECIDE_RESPONSES)
 async def decide(request: Request):
     raw = await request.body()
     try:
