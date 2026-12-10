@@ -137,7 +137,9 @@ def simulate(evs, p):
     return exp, bal
 
 
-async def run_night(client, n, rng, slow, report):
+async def run_night(client, n, rng, slow, report, delay=0.0):
+    if delay:
+        await asyncio.sleep(delay)
     sid, evs, waves, end, p = build_night(n, rng)
     by_seq = {e["seq"]: e for e in evs}
     exp, final = simulate(evs, p)
@@ -200,6 +202,8 @@ async def main():
     ap.add_argument("--nights", type=int, default=5)
     ap.add_argument("--slow", type=float, default=3.0)
     ap.add_argument("--seed", type=int, default=None)
+    ap.add_argument("--stagger", type=float, default=0.0, help="start night n after (n-1)*stagger s")
+    ap.add_argument("--warm", type=int, default=0, help="pre-open this many keep-alive connections")
     a = ap.parse_args()
     rng = random.Random(a.seed)
     report = []
@@ -207,8 +211,18 @@ async def main():
                                  limits=httpx.Limits(max_connections=200)) as c:
         r = await c.get("/health")
         print("health", r.status_code, r.text)
+        if a.warm:
+            # open connections up front (in small batches), like a keep-alive grader client
+            opened = 0
+            while opened < a.warm:
+                k = min(20, a.warm - opened)
+                await asyncio.gather(*(c.get("/health") for _ in range(k)), return_exceptions=True)
+                opened += k
+            r2 = await asyncio.gather(*(c.get("/health") for _ in range(a.warm)), return_exceptions=True)
+            print("warmed", sum(1 for x in r2 if not isinstance(x, Exception)), "connections")
         t = time.monotonic()
-        res = await asyncio.gather(*(run_night(c, n, random.Random(rng.random()), a.slow, report)
+        res = await asyncio.gather(*(run_night(c, n, random.Random(rng.random()), a.slow, report,
+                                               (n - 1) * a.stagger)
                                      for n in range(1, a.nights + 1)))
         wall = time.monotonic() - t
     tot = sum(x[1] for x in res)

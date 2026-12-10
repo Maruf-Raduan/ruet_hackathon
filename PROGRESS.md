@@ -34,3 +34,4 @@ Deadline: 10 Dec 2026, 10:00 PM BST.
 - 19:55 Render deploy verified: health ok, Night 0 7/7, synthetic 288/289 against public URL. TODO: uptime pinger, repo public before 22:00, deterministic fallback parser.
 - 19:19 fallback parser + retry/second key pushed (0d12719). Local: no-key 289/289, with key 289/289 (one earlier run had a load-induced gap give-up on localhost). Re-verifying live.
 - 19:30 live re-verify after fallback deploy: health ok, Night 0 7/7, synthetic 288/289 (only the soft network-order check), max latency 2.4 s.
+- 19:46 load test (tests/load_grader.py) vs live: found+fixed real bug (queued burst events given up as STALE on 0.1-CPU host; 5a3134e pushed). After fix with warm keep-alive connections: 1 night 43/43, 2 simultaneous 86/86, 5 nights staggered 0.7s/1.5s 215/215, max latency 2.9s, no given-up events, no wrong balances. Cold-connection bursts of 150 from this network fail at TCP/TLS level (client-side), not in the service.
