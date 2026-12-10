@@ -107,9 +107,11 @@ class Session:
     async def _gap_timer(self, seq):
         await asyncio.sleep(self.gap_ms / 1000.0)
         async with self.lock:
-            if self.next_seq == seq and seq not in self.pending:
-                log.info("session %s gives up seq %s", self.sid, seq)
-                self.next_seq += 1
+            if self.next_seq == seq and seq not in self.pending and self.pending:
+                # give up every missing seq up to the lowest waiting one
+                nxt = min(self.pending)
+                log.info("session %s gives up seqs %s..%s", self.sid, seq, nxt - 1)
+                self.next_seq = nxt
                 self.gap_seq = None
                 self.gap_task = None
                 await self._drain()
@@ -133,7 +135,7 @@ class Session:
 
     async def _compile(self, ruleset, start):
         try:
-            compiled = await asyncio.wait_for(compile_ruleset(ruleset), timeout=6.5)
+            compiled = await asyncio.wait_for(compile_ruleset(ruleset), timeout=7.0)
         except Exception as e:
             log.warning("compilation failed: %r", e)
             if start:

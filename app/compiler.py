@@ -23,10 +23,10 @@ import httpx
 
 log = logging.getLogger("compiler")
 
-GEMINI_MODEL_DEFAULT = "gemini-2.5-flash"
+GEMINI_MODEL_DEFAULT = "gemini-3.5-flash"
 CACHE_FILE = Path(__file__).with_name("rule_cache.json")
-TOTAL_BUDGET_S = 5.5      # whole ruleset
-CALL_TIMEOUT_S = 4.0      # single LLM call
+TOTAL_BUDGET_S = 6.6      # whole ruleset
+CALL_TIMEOUT_S = 7.0      # single LLM call
 
 
 class CompilationError(Exception):
@@ -325,17 +325,19 @@ def _extract_json(s: str):
     return json.loads(s)
 
 
-async def _call_gemini(text: str, timeout: float) -> dict:
+async def _call_gemini(text: str, timeout: float, model: str | None = None) -> dict:
     global _no_thinking_cfg
     key = os.environ.get("GEMINI_API_KEY")
     if not key:
         raise CompilationError("GEMINI_API_KEY not set")
-    model = os.environ.get("GEMINI_MODEL", GEMINI_MODEL_DEFAULT)
+    model = model or os.environ.get("GEMINI_MODEL", GEMINI_MODEL_DEFAULT)
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     gen = {"temperature": 0, "responseMimeType": "application/json", "maxOutputTokens": 2048}
     budget = os.environ.get("GEMINI_THINKING_BUDGET", "0")
     if budget != "" and not _no_thinking_cfg and "2.5" in model:
         gen["thinkingConfig"] = {"thinkingBudget": int(budget)}
+    elif not _no_thinking_cfg and "gemini-3" in model:
+        gen["thinkingConfig"] = {"thinkingLevel": os.environ.get("GEMINI_THINKING_LEVEL", "minimal")}
     body = {
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": [{"role": "user", "parts": [{"text": f'Text: "{text}"\nJSON:'}]}],
@@ -366,20 +368,38 @@ async def _compile_text(text: str, deadline: float) -> dict:
     fut: asyncio.Future = asyncio.get_running_loop().create_future()
     _inflight[k] = fut
     try:
-        last: Exception | None = None
-        for attempt in range(2):
+        primary = os.environ.get("GEMINI_MODEL", GEMINI_MODEL_DEFAULT)
+        backup = os.environ.get("GEMINI_BACKUP_MODEL", "gemini-3.5-flash-lite")
+        plan = [(0.0, primary), (2.5, backup), (4.5, primary)]
+        start = time.monotonic()
+
+        async def attempt(delay, model):
+            if delay:
+                await asyncio.sleep(delay)
             remaining = deadline - time.monotonic()
-            if remaining < 0.8:
-                break
-            try:
-                raw = await _call_gemini(text, min(CALL_TIMEOUT_S, remaining))
-                res = apply_regex(validate_compiled(raw), text)
-                _cache[k] = res
-                fut.set_result(res)
-                return copy.deepcopy(res)
-            except (ValueError, json.JSONDecodeError, httpx.HTTPError, CompilationError) as e:
-                last = e
-                log.warning("compile attempt %d failed: %r", attempt + 1, e)
+            if remaining < 0.5:
+                raise CompilationError("no time left")
+            raw = await _call_gemini(text, remaining, model)
+            return apply_regex(validate_compiled(raw), text)
+
+        tasks = [asyncio.create_task(attempt(d, m)) for d, m in plan]
+        last: Exception | None = None
+        res = None
+        try:
+            for fut_done in asyncio.as_completed(tasks):
+                try:
+                    res = await fut_done
+                    break
+                except Exception as e:  # noqa: BLE001
+                    last = e
+                    log.warning("compile attempt failed after %.2fs: %r", time.monotonic() - start, e)
+        finally:
+            for t in tasks:
+                t.cancel()
+        if res is not None:
+            _cache[k] = res
+            fut.set_result(res)
+            return copy.deepcopy(res)
         err = CompilationError(f"cannot compile rule: {last!r}")
         fut.set_exception(err)
         fut.exception()  # mark retrieved

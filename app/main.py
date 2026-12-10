@@ -1,5 +1,14 @@
 import json
 import logging
+import os
+
+# local dev only: load .env (never committed) if present
+if os.path.exists(".env"):
+    for _line in open(".env", encoding="utf-8"):
+        _line = _line.strip()
+        if _line and not _line.startswith("#") and "=" in _line:
+            _k, _v = _line.split("=", 1)
+            os.environ.setdefault(_k.strip(), _v.strip().strip('"').strip("'"))
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
