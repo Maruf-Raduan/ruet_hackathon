@@ -10,7 +10,7 @@ Deadline: 10 Dec 2026, 10:00 PM BST.
 - [x] Facts & features — app/features.py, 29 unit tests green
 - [x] Rule translator: Gemini 3.5 flash (minimal thinking) + 3.5-flash-lite hedge at 2.5s, compile budget counted from request arrival (<7.2s). Live: 23/25 paraphrases exact (2 harmless), 1-3.5s per 4-rule ruleset.
 - [x] Night 0 replay passes locally (all 7 deliveries)
-- [ ] Deployed. Public URL: ?
+- [x] Deployed (Render free, Docker): https://ruet-hackathon-i7c1.onrender.com — Night 0 7/7, synthetic 288/289 (1 soft ordering-by-network check)
 - [x] GitHub repo: https://github.com/Maruf-Raduan/ruet_hackathon (private; must be public or shared before 10:00 PM)
 - [ ] Submission form filled
 
@@ -25,3 +25,4 @@ Deadline: 10 Dec 2026, 10:00 PM BST.
 ## Log
 - 18:50 core service + features + compiler written; Night 0 passes locally; first commit.
 - 19:40 spec-checker review: no deviations; fixed compile timeout (now from request arrival) and money-event error fallback. Synthetic 289/289 + Night 0 7/7 locally with live Gemini. Pushed. Waiting on Render deploy (user).
+- 19:55 Render deploy verified: health ok, Night 0 7/7, synthetic 288/289 against public URL. TODO: uptime pinger, repo public before 22:00, deterministic fallback parser.
