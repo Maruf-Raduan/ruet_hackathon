@@ -14,6 +14,12 @@ Deadline: 10 Dec 2026, 10:00 PM BST.
 - [x] GitHub repo: https://github.com/Maruf-Raduan/ruet_hackathon (private; must be public or shared before 10:00 PM)
 - [ ] Submission form filled
 
+## Rule translation pipeline
+1. Cache (sha256 of text; Night 0 texts pre-seeded in app/rule_cache.json).
+2. Gemini gemini-3.5-flash (thinkingLevel minimal); hedge gemini-3.5-flash-lite at +2.5 s (uses GEMINI_API_KEY_2 if set); third try at +4.5 s. 429/5xx -> one retry after 0.4 s on the other key.
+3. Only if every Gemini attempt fails: deterministic parser app/fallback.py (never cached, never overrides a valid Gemini result). Offline: 26/28 tuned set (2 misses = undefined-name only), 16/16 blind set. No-key server passes synthetic 289/289 + Night 0 7/7.
+4. If the fallback also fails -> 422.
+
 ## Decisions
 - Several matched rules -> most severe decision (DECLINE>HOLD>APPROVE); reason_codes = reasons of matched rules in eval order, dedup, NONE dropped unless nothing else. One function: app/evaluator.py combine().
 - Duplicate detection compares the whole event except received_at.
@@ -26,3 +32,5 @@ Deadline: 10 Dec 2026, 10:00 PM BST.
 - 18:50 core service + features + compiler written; Night 0 passes locally; first commit.
 - 19:40 spec-checker review: no deviations; fixed compile timeout (now from request arrival) and money-event error fallback. Synthetic 289/289 + Night 0 7/7 locally with live Gemini. Pushed. Waiting on Render deploy (user).
 - 19:55 Render deploy verified: health ok, Night 0 7/7, synthetic 288/289 against public URL. TODO: uptime pinger, repo public before 22:00, deterministic fallback parser.
+- 19:19 fallback parser + retry/second key pushed (0d12719). Local: no-key 289/289, with key 289/289 (one earlier run had a load-induced gap give-up on localhost). Re-verifying live.
+- 19:30 live re-verify after fallback deploy: health ok, Night 0 7/7, synthetic 288/289 (only the soft network-order check), max latency 2.4 s.
