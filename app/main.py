@@ -1,0 +1,49 @@
+import json
+import logging
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from .engine import SESSIONS, Session
+from .validation import Invalid, validate_accounts, validate_envelope
+
+logging.basicConfig(level=logging.INFO)
+app = FastAPI()
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok"}
+
+
+def err(status, code):
+    return JSONResponse(status_code=status, content={"error": code})
+
+
+@app.post("/decide")
+async def decide(request: Request):
+    raw = await request.body()
+    try:
+        ev = json.loads(raw)
+    except Exception:
+        return err(400, "MALFORMED_JSON")
+    if not isinstance(ev, dict):
+        return err(400, "MALFORMED_JSON")
+    try:
+        validate_envelope(ev)
+    except Invalid as e:
+        return err(400, e.code)
+    sid = ev["session_id"]
+    sess = SESSIONS.get(sid)
+    if ev["type"] == "SESSION_START":
+        if sess is None:
+            sess = Session(sid, ev["config"])
+            SESSIONS[sid] = sess
+    elif sess is None:
+        return err(400, "UNKNOWN_SESSION")
+    try:
+        validate_accounts(ev, sess.accounts)
+    except Invalid as e:
+        return err(400, e.code)
+    status, body = await sess.submit(ev)
+    return JSONResponse(status_code=status, content=body)
