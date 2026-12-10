@@ -136,9 +136,10 @@ class Session:
 
     async def _compile(self, ruleset, start, arrived):
         # whole request must answer < 8 s, counted from its arrival (incl. gap waits)
-        budget = min(7.0, 7.2 - (time.monotonic() - arrived))
+        budget = min(6.6, 6.9 - (time.monotonic() - arrived))
         try:
-            compiled = await asyncio.wait_for(compile_ruleset(ruleset), timeout=max(0.3, budget))
+            compiled = await asyncio.wait_for(compile_ruleset(ruleset, budget_s=max(0.3, budget)),
+                                              timeout=max(0.3, budget) + 0.35)
         except Exception as e:
             log.warning("compilation failed: %r", e)
             if start:

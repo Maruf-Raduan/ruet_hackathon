@@ -21,12 +21,15 @@ from pathlib import Path
 
 import httpx
 
+from . import fallback as _fallback
+
 log = logging.getLogger("compiler")
 
 GEMINI_MODEL_DEFAULT = "gemini-3.5-flash"
 CACHE_FILE = Path(__file__).with_name("rule_cache.json")
 TOTAL_BUDGET_S = 6.6      # whole ruleset
 CALL_TIMEOUT_S = 7.0      # single LLM call
+FALLBACK_RESERVE_S = 0.25  # time kept back for the deterministic fallback parser
 
 
 class CompilationError(Exception):
@@ -325,11 +328,17 @@ def _extract_json(s: str):
     return json.loads(s)
 
 
-async def _call_gemini(text: str, timeout: float, model: str | None = None) -> dict:
+def _keys() -> list[str]:
+    return [k for k in (os.environ.get("GEMINI_API_KEY"), os.environ.get("GEMINI_API_KEY_2")) if k]
+
+
+async def _call_gemini(text: str, timeout: float, model: str | None = None, key_index: int = 0) -> dict:
     global _no_thinking_cfg
-    key = os.environ.get("GEMINI_API_KEY")
-    if not key:
+    keys = _keys()
+    if not keys:
         raise CompilationError("GEMINI_API_KEY not set")
+    key = keys[key_index % len(keys)]
+    t_end = time.monotonic() + timeout
     model = model or os.environ.get("GEMINI_MODEL", GEMINI_MODEL_DEFAULT)
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     gen = {"temperature": 0, "responseMimeType": "application/json", "maxOutputTokens": 2048}
@@ -347,7 +356,17 @@ async def _call_gemini(text: str, timeout: float, model: str | None = None) -> d
     if r.status_code == 400 and "thinkingConfig" in gen:
         _no_thinking_cfg = True
         del gen["thinkingConfig"]
-        r = await _get_client().post(url, json=body, headers={"x-goog-api-key": key}, timeout=timeout)
+        r = await _get_client().post(url, json=body, headers={"x-goog-api-key": key},
+                                     timeout=max(0.2, t_end - time.monotonic()))
+    if r.status_code == 429 or r.status_code >= 500:
+        # one retry with short backoff, on the other key when there is one
+        log.warning("gemini HTTP %s on key %d; retrying once", r.status_code, key_index % len(keys))
+        await asyncio.sleep(0.4)
+        left = t_end - time.monotonic()
+        if left < 0.5:
+            raise CompilationError(f"gemini HTTP {r.status_code}, no time to retry")
+        key = keys[(key_index + 1) % len(keys)]
+        r = await _get_client().post(url, json=body, headers={"x-goog-api-key": key}, timeout=left)
     if r.status_code != 200:
         raise CompilationError(f"gemini HTTP {r.status_code}")
     j = r.json()
@@ -370,36 +389,59 @@ async def _compile_text(text: str, deadline: float) -> dict:
     try:
         primary = os.environ.get("GEMINI_MODEL", GEMINI_MODEL_DEFAULT)
         backup = os.environ.get("GEMINI_BACKUP_MODEL", "gemini-3.5-flash-lite")
-        plan = [(0.0, primary), (2.5, backup), (4.5, primary)]
+        plan = [(0.0, primary, 0), (2.5, backup, 1), (4.5, primary, 0)]
         start = time.monotonic()
+        llm_deadline = deadline - FALLBACK_RESERVE_S
 
-        async def attempt(delay, model):
+        async def attempt(delay, model, key_index):
             if delay:
                 await asyncio.sleep(delay)
-            remaining = deadline - time.monotonic()
+            remaining = llm_deadline - time.monotonic()
             if remaining < 0.5:
                 raise CompilationError("no time left")
-            raw = await _call_gemini(text, remaining, model)
+            raw = await _call_gemini(text, remaining, model, key_index)
             return apply_regex(validate_compiled(raw), text)
 
-        tasks = [asyncio.create_task(attempt(d, m)) for d, m in plan]
+        tasks = [asyncio.create_task(attempt(d, m, ki)) for d, m, ki in plan] if _keys() else []
         last: Exception | None = None
         res = None
         try:
-            for fut_done in asyncio.as_completed(tasks):
-                try:
-                    res = await fut_done
+            pending = set(tasks)
+            while pending and res is None:
+                left = llm_deadline - time.monotonic()
+                if left <= 0:
                     break
-                except Exception as e:  # noqa: BLE001
+                done, pending = await asyncio.wait(pending, timeout=left,
+                                                   return_when=asyncio.FIRST_COMPLETED)
+                if not done:
+                    break
+                for d in done:
+                    if d.cancelled():
+                        continue
+                    e = d.exception()
+                    if e is None:
+                        res = d.result()
+                        break
                     last = e
                     log.warning("compile attempt failed after %.2fs: %r", time.monotonic() - start, e)
         finally:
             for t in tasks:
                 t.cancel()
+        if not tasks:
+            last = CompilationError("no GEMINI_API_KEY")
         if res is not None:
             _cache[k] = res
             fut.set_result(res)
             return copy.deepcopy(res)
+        # Gemini failed: deterministic fallback (never cached, so Gemini is tried again next time)
+        try:
+            fb = apply_regex(validate_compiled(_fallback.parse_rule(text, regex_outcome)), text)
+            log.warning("FALLBACK parser used for rule text (gemini failed: %r): %s", last,
+                        json.dumps(fb, ensure_ascii=False))
+            fut.set_result(fb)
+            return copy.deepcopy(fb)
+        except Exception as fe:  # noqa: BLE001
+            log.warning("fallback parser failed too: %r", fe)
         err = CompilationError(f"cannot compile rule: {last!r}")
         fut.set_exception(err)
         fut.exception()  # mark retrieved
@@ -408,8 +450,9 @@ async def _compile_text(text: str, deadline: float) -> dict:
         _inflight.pop(k, None)
 
 
-async def compile_ruleset(ruleset: dict) -> list[dict]:
-    deadline = time.monotonic() + TOTAL_BUDGET_S
+async def compile_ruleset(ruleset: dict, budget_s: float | None = None) -> list[dict]:
+    total = TOTAL_BUDGET_S if budget_s is None else max(0.3, min(TOTAL_BUDGET_S, budget_s))
+    deadline = time.monotonic() + total
     rules = ruleset.get("rules") or []
 
     async def one(rule: dict) -> dict:
@@ -426,7 +469,7 @@ async def compile_ruleset(ruleset: dict) -> list[dict]:
 
     try:
         return list(await asyncio.wait_for(asyncio.gather(*(one(r) for r in rules)),
-                                           timeout=TOTAL_BUDGET_S + 0.3))
+                                           timeout=total + 0.3))
     except asyncio.TimeoutError as e:
         raise CompilationError("compile timeout") from e
     except CompilationError:
