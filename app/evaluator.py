@@ -98,14 +98,18 @@ def facts_read(cond, out):
 def combine(matched, default):
     """matched: compiled rules that matched, in evaluation order.
     Returns (decision, reason_codes).
-    OPEN QUESTION in spec: how several matched rules combine. Chosen: most severe
-    decision (DECLINE > HOLD > APPROVE); reason codes = reasons of matched rules in
-    evaluation order, deduplicated, NONE dropped unless nothing else."""
+    Organizer clarification (official): decision = strictest matched decision
+    (DECLINE > HOLD > APPROVE); reason_codes = reasons ONLY of the matched rules whose
+    decision equals that winning decision, in evaluation order, deduplicated; NONE is
+    kept only when those winning rules give no other reason. matched_rules (built by the
+    caller) still lists ALL matched rules."""
     if not matched:
         return default["decision"], [default["reason"]]
     decision = max((r["then"]["decision"] for r in matched), key=lambda d: SEVERITY.get(d, 0))
     reasons = []
     for r in matched:
+        if r["then"]["decision"] != decision:
+            continue
         rc = r["then"]["reason"]
         if rc != "NONE" and rc not in reasons:
             reasons.append(rc)

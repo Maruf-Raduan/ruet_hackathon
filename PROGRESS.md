@@ -21,12 +21,12 @@ Deadline: 10 Dec 2026, 10:00 PM BST.
 4. If the fallback also fails -> 422.
 
 ## Decisions
-- Several matched rules -> most severe decision (DECLINE>HOLD>APPROVE); reason_codes = reasons of matched rules in eval order, dedup, NONE dropped unless nothing else. One function: app/evaluator.py combine().
-- Duplicate detection compares the whole event except received_at.
+- Several matched rules (OFFICIAL organizer clarification): strictest decision (DECLINE>HOLD>APPROVE); reason_codes = reasons only of matched rules with the winning decision, eval order, dedup, ["NONE"] only if they give no other reason; matched_rules = all matched; freeze if any matched DECLINE rule has freeze. app/evaluator.py combine(), tests/test_combine.py.
+- Duplicate detection compares the whole event except received_at (confirmed by organizer clarification).
 - received_at is validated (present + timestamp format) like ts.
 
 ## Open questions
-- How several matched non-stop rules combine into one decision (check Participant Guidelines).
+- (none; rule combining resolved by organizer clarification)
 
 ## Log
 - 18:50 core service + features + compiler written; Night 0 passes locally; first commit.
